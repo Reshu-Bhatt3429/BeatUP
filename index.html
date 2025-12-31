@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stress Relief Buddy (Local Image)</title>
+
+<!-- Custom audio files -->
+<audio id="slap-sound" preload="auto">
+    <source src="slap-sound-effect_veCDnfDP.mp3" type="audio/mpeg">
+</audio>
+<audio id="punch-sound" preload="auto">
+    <source src="punch-sound-effects_J4uBTpbV.mp3" type="audio/mpeg">
+</audio>
+
+<style>
+    :root {
+        --bg: #eceff1;
+        --panel: #fff;
+        --accent: #ff4757;
+        --text: #2f3542;
+    }
+
+    body {
+        margin: 0;
+        overflow: hidden;
+        background: var(--bg);
+        font-family: 'Segoe UI', sans-serif;
+        user-select: none;
+    }
+
+    #controls {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        width: 260px;
+        background: var(--panel);
+        padding: 18px;
+        border-radius: 14px;
+        box-shadow: 0 10px 25px rgba(0,0,0,.15);
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    h2 { margin: 0; text-align: center; color: var(--text); }
+    p { margin: 0; font-size: 12px; color: #777; text-align: center; }
+
+    .btn-group { display: flex; gap: 8px; }
+    
+    button {
+        flex: 1;
+        padding: 10px;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-weight: 600;
+        background: #f1f2f6;
+        transition: 0.2s;
+    }
+    
+    button:hover { background: #dfe4ea; }
+    
+    button.active {
+        background: var(--accent);
+        color: #fff;
+    }
+
+    /* Styles for the File Upload Button */
+    .file-label {
+        display: block;
+        padding: 10px;
+        background: #dfe6e9;
+        border: 2px dashed #b2bec3;
+        border-radius: 8px;
+        text-align: center;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+        color: #636e72;
+        transition: 0.2s;
+    }
+    .file-label:hover {
+        background: #fff;
+        border-color: var(--accent);
+        color: var(--accent);
+    }
+    
+    /* Hide the actual ugly checkbox */
+    #file-input { display: none; }
+
+    #reset-btn {
+        border: 2px solid #ddd;
+        background: transparent;
+        color: #636e72;
+    }
+    #reset-btn:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+
+<body>
+
+<div id="controls">
+    <h2>Beat your Greek teacher!</h2>
+    <p>Select a tool</p>
+
+    <div class="btn-group">
+        <button id="btn-drag" class="active" onclick="setMode('drag')">✋ Drag</button>
+        <button id="btn-slap" onclick="setMode('slap')">👋 Slap</button>
+        <button id="btn-punch" onclick="setMode('punch')">🥊 Punch</button>
+    </div>
+
+    <!-- New URL input -->
+    <input type="text" id="url-input" placeholder="Paste image URL" onchange="handleURL()" style="padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px;">
+
+    <!-- Existing upload button -->
+    <label for="file-input" class="file-label">📁 Upload Face</label>
+    <input type="file" id="file-input" accept="image/*" onchange="handleFileUpload(this)">
+
+    <button id="reset-btn" onclick="resetSim()">↺ Reset</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<script>
+const {
+    Engine, Render, Runner, Bodies, Body, Composite,
+    Constraint, Mouse, MouseConstraint, Events, Vector, Query
+} = Matter;
+
+// ENGINE
+const engine = Engine.create();
+const world = engine.world;
+
+// RENDER
+const render = Render.create({
+    element: document.body,
+    engine,
+    options:{
+        width: window.innerWidth,
+        height: window.innerHeight,
+        wireframes: false,
+        background: '#eceff1'
+    }
+});
+Render.run(render);
+Runner.run(Runner.create(), engine);
+
+// STATE
+let currentMode = 'drag';
+let dummyParts = [];
+let headBody = null;
+let currentFaceTexture = null; // Store the image data here
+let currentFaceImg = null; // Store the preloaded Image object
+let currentFaceScale = 0.4;  // Default fallback
+let currentFaceOffsetX = 0; // Store offset
+let currentFaceOffsetY = 0;
+
+// UI
+window.setMode = mode => {
+    currentMode = mode;
+    document.querySelectorAll('.btn-group button')
+        .forEach(b=>b.classList.remove('active'));
+    document.getElementById('btn-'+mode).classList.add('active');
+};
+
+// DUMMY CREATION
+function createDummy(x,y){
+    const group = Body.nextGroup(true);
+
+    const part = (x,y,w,h,color,label) =>
+        Bodies.rectangle(x,y,w,h,{
+            collisionFilter:{group},
+            render:{fillStyle:color},
+            label
+        });
+
+    const head = Bodies.circle(x,y-60,28,{
+        collisionFilter:{group},
+        render:{fillStyle:'#eccc68'},
+        label:'head'
+    });
+
+    const torso = part(x,y,50,90,'#70a1ff','torso');
+    const la = part(x-35,y-10,18,70,'#eccc68','limb');
+    const ra = part(x+35,y-10,18,70,'#eccc68','limb');
+    const ll = part(x-15,y+80,20,80,'#2f3542','limb');
+    const rl = part(x+15,y+80,20,80,'#2f3542','limb');
+
+    const joint = (a,b,ax,ay,bx,by)=>Constraint.create({
+        bodyA:a, bodyB:b,
+        pointA:{x:ax,y:ay},
+        pointB:{x:bx,y:by},
+        stiffness:.6,
+        damping:.1
+    });
+
+    // Add everything to world - head last to render on top
+    const bodies = [torso, la, ra, ll, rl, head];  // Head moved to end
+    const constraints = [
+        joint(head,torso,0,25,0,-45),
+        joint(torso,la,-25,-35,0,-30),
+        joint(torso,ra,25,-35,0,-30),
+        joint(torso,ll,-15,45,0,-35),
+        joint(torso,rl,15,45,0,-35),
+        Constraint.create({
+            bodyA:head,
+            pointA:{x:0,y:-25},
+            pointB:{x,y:y-250},
+            stiffness:1.0,  // Increased to keep head more upright
+            damping:.2,
+            render: { visible: true, strokeStyle: '#b2bec3' }
+        })
+    ];
+
+    Composite.add(world, [...bodies, ...constraints]);
+
+    // Keep track of these parts so we can remove them on reset
+    dummyParts = [...bodies, ...constraints];
+    return head;
+}
+
+// WALLS
+Composite.add(world,[
+    Bodies.rectangle(innerWidth/2,innerHeight+30,innerWidth,60,{isStatic:true, render:{fillStyle:'#b2bec3'}}),
+    Bodies.rectangle(-30,innerHeight/2,60,innerHeight,{isStatic:true}),
+    Bodies.rectangle(innerWidth+30,innerHeight/2,60,innerHeight,{isStatic:true})
+]);
+
+headBody = createDummy(innerWidth/2,innerHeight/2);
+
+// MOUSE
+const mouse = Mouse.create(render.canvas);
+const mouseConstraint = MouseConstraint.create(engine,{
+    mouse,
+    constraint:{stiffness:.2,render:{visible:false}}
+});
+Composite.add(world,mouseConstraint);
+render.mouse = mouse;
+
+// CLICK INTERACTION
+Events.on(mouseConstraint,'mousedown',()=>{
+    if(currentMode==='drag') return;
+
+    const bodies = Composite.allBodies(world);
+    const hits = Query.point(bodies,mouse.position);
+    if(!hits.length) return;
+
+    const body = hits[0];
+    if(body.isStatic) return;
+
+    const dir = Vector.normalise(
+        Vector.sub(body.position, mouse.position)
+    );
+
+    let force = 0;
+    let spin = 0;
+
+    if(currentMode==='slap'){
+        force = 1.0 * body.mass;
+        spin = (Math.random() - 0.5) * 0.8;
+        spawnBlood(mouse.position.x, mouse.position.y, 8);
+        // Play custom slap sound
+        document.getElementById('slap-sound').play().catch(e => console.log('Audio play failed:', e));
+    } else if(currentMode==='punch'){
+        force = 2.0 * body.mass;
+        spin = (Math.random() - 0.5) * 0.8;
+        spawnBlood(mouse.position.x, mouse.position.y, 25);
+        // Play custom punch sound
+        document.getElementById('punch-sound').play().catch(e => console.log('Audio play failed:', e));
+    }
+
+    Body.applyForce(body, mouse.position, Vector.mult(dir, -force));
+    Body.setAngularVelocity(body, spin);
+
+    flash(body);
+});
+
+// VISUALS
+function flash(body){
+    // Flash even with sprite for feedback
+    const originalFill = body.render.fillStyle;
+    body.render.fillStyle = '#fff';
+    setTimeout(() => body.render.fillStyle = originalFill, 100);
+}
+
+// BLOOD
+let particles=[];
+function spawnBlood(x,y,n){
+    for(let i=0;i<n;i++)
+        particles.push({
+            x,y,
+            vx:(Math.random()-.5)*15,
+            vy:(Math.random()-.5)*15,
+            life:1
+        });
+}
+
+Events.on(render,'afterRender',()=>{
+    const ctx = render.context;
+    
+    // Draw particles
+    particles = particles.filter(p=>p.life>0);
+    particles.forEach(p=>{
+        p.x+=p.vx; p.y+=p.vy;
+        p.vy+=.4; p.life-=.03;
+        ctx.globalAlpha=p.life;
+        ctx.fillStyle='#ff4757';
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,3,0,Math.PI*2);
+        ctx.fill();
+    });
+    ctx.globalAlpha=1;
+    
+    // Custom render the face image (upright, no rotation)
+    if (headBody && currentFaceImg) {
+        ctx.save();
+        ctx.translate(
+            headBody.position.x + currentFaceOffsetX,
+            headBody.position.y + currentFaceOffsetY
+        );
+        ctx.scale(currentFaceScale * 1.5, currentFaceScale * 1.5);  // Made 50% bigger
+        ctx.drawImage(currentFaceImg, -currentFaceImg.width / 2, -currentFaceImg.height / 2);
+        ctx.restore();
+    }
+});
+
+// --- UPDATED URL HANDLING WITH PRELOADING ---
+window.handleURL = function() {
+    const url = document.getElementById('url-input').value.trim();
+    if (url) {
+        // Preload the image to ensure it loads and get dimensions
+        const img = new Image();
+        img.crossOrigin = 'anonymous';  // Handle CORS for external URLs
+        img.onload = () => {
+            const scale = 56 / Math.max(img.width, img.height);  // Fit into 56px diameter
+            currentFaceTexture = url;
+            currentFaceImg = img;
+            currentFaceScale = scale;
+            applyFace();
+        };
+        img.onerror = () => {
+            console.warn('Failed to load image from URL:', url);
+            alert('Failed to load image. Check the URL and try again.');
+        };
+        img.src = url;
+    }
+};
+
+// --- UPDATED FILE UPLOAD LOGIC ---
+window.handleFileUpload = function(input) {
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const dataURL = e.target.result;
+            // Create image to get dimensions
+            const img = new Image();
+            img.onload = () => {
+                const scale = 56 / Math.max(img.width, img.height);  // Fit into 56px diameter
+                currentFaceTexture = dataURL;
+                currentFaceImg = img;
+                currentFaceScale = scale;
+                applyFace();
+            };
+            img.src = dataURL;
+        };
+        reader.readAsDataURL(input.files[0]);
+    }
+};
+
+// APPLY FACE TO HEAD
+function applyFace() {
+    if (headBody && currentFaceImg) {
+        // Remove default sprite and fill for custom rendering
+        headBody.render.sprite = null;
+        headBody.render.fillStyle = null;
+        // Store current sprite data
+        currentFaceOffsetX = 0; // Adjustable offset
+        currentFaceOffsetY = 0;
+        Render.world(render);  // Force re-render
+    } else {
+        // Reset to default
+        headBody.render.sprite = null;
+        headBody.render.fillStyle = '#eccc68';
+        currentFaceImg = null;
+        Render.world(render);
+    }
+}
+
+// RESET
+window.resetSim = () => {
+    // 1. Remove old dummy parts
+    Composite.remove(world, dummyParts);
+    
+    // 2. Create new dummy
+    headBody = createDummy(innerWidth/2, innerHeight/2);
+    
+    // 3. Re-apply the face if we have one uploaded
+    applyFace();
+};
+
+// RESIZE
+addEventListener('resize',()=>{
+    render.canvas.width=innerWidth;
+    render.canvas.height=innerHeight;
+});
+</script>
+</body>
+</html>
